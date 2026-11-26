@@ -18,6 +18,7 @@ import {
   Wallet,
   Filter,
   MessageCircle,
+  ArrowRightLeft,
 } from "lucide-react";
 import { UserProfileDropdown } from "@/components/layout/UserProfileDropdown";
 import { NotificationBell } from "@/components/vendedor/NotificationBell";

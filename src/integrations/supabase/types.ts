@@ -9720,6 +9720,17 @@ export type Database = {
         Args: { p_max?: number; p_termo: string }
         Returns: Json
       }
+      buscar_clientes_transferencia: {
+        Args: { _termo: string }
+        Returns: {
+          cliente_id: string
+          documento: string
+          nome: string
+          source: string
+          vendedor_id: string
+          vendedor_nome: string
+        }[]
+      }
       calcular_preco_para_cliente: {
         Args: { p_cliente_id: string; p_items: Json }
         Returns: Json
@@ -9887,6 +9898,13 @@ export type Database = {
       is_financeiro_or_admin: { Args: { _user_id: string }; Returns: boolean }
       is_royalties_autor: { Args: { _user_id: string }; Returns: boolean }
       is_vendedor: { Args: { _user_email: string }; Returns: boolean }
+      listar_vendedores_transferencia: {
+        Args: never
+        Returns: {
+          id: string
+          nome: string
+        }[]
+      }
       normalizar_telefone_whatsapp: { Args: { input: string }; Returns: string }
       normalizar_termo_busca: { Args: { termo: string }; Returns: string }
       owns_revista_progresso: {
@@ -9939,6 +9957,7 @@ export type Database = {
         | "gerente_royalties"
         | "gerente_sorteio"
         | "superadmin"
+        | "transferir_clientes"
       church_permission:
         | "view_financial"
         | "edit_financial"
@@ -10100,6 +10119,7 @@ export const Constants = {
         "gerente_royalties",
         "gerente_sorteio",
         "superadmin",
+        "transferir_clientes",
       ],
       church_permission: [
         "view_financial",

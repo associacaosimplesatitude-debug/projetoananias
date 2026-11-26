@@ -236,6 +236,7 @@ import VendedorEmailsEBD from "./pages/vendedor/VendedorEmailsEBD";
 import VendedorFunil from "./pages/vendedor/VendedorFunil";
 import VendedorIntegracoes from "./pages/vendedor/VendedorIntegracoes";
 import VendedorWhatsApp from "./pages/vendedor/VendedorWhatsApp";
+import TransferenciaClientes from "./pages/vendedor/TransferenciaClientes";
 
 // Shopify Pages
 import ShopifyPedidos from "./pages/shopify/ShopifyPedidos";

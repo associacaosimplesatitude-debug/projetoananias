@@ -15,6 +15,13 @@
       "when": 1795708916621,
       "tag": "0001_bling_operation_locks",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1795710392380,
+      "tag": "0002_permissao_transferencia_clientes",
+      "breakpoints": true
     }
   ]
 }

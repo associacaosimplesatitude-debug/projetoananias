@@ -21,3 +21,4 @@
 - [x] Corrigir e validar totais limitados a 1.000 em Pedidos Confirmados
 - [x] Assistente passo a passo de nova campanha WhatsApp (wizard com preview ao vivo)
 - [x] Mover o histórico de mensagens para dentro da aba Campanhas como seção retrátil
+- [ ] Chamado #0252: permissão exclusiva e tela segura para Vinicius transferir clientes entre vendedores
