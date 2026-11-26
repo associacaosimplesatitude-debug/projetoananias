@@ -1,6 +1,14 @@
 // v2 - deploy fix 2026-02-05
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
+import { createBlingFetch, isRateLimitedResponse, BlingRateLimitError } from "../_shared/bling-rate-limit.ts";
+
+// Todas as chamadas deste arquivo vão para a API do Bling: usar fetch com fila + retry de 429.
+const fetch = createBlingFetch();
+
+class BlingUncertainError extends Error {
+  constructor(message: string) { super(message); this.name = 'BlingUncertainError'; }
+}
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -618,6 +626,11 @@ serve(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response(null, { headers: corsHeaders });
   }
+
+  let lockClient: any = null;
+  let pedidoLockKey: string | null = null;
+  let pedidoLockFinal: 'concluido' | 'incerto' | null = null;
+  let contatoLockKey: string | null = null;
 
   try {
     const body = await req.json();
@@ -1242,6 +1255,29 @@ serve(async (req) => {
     console.log('[CONTATO] Payload completo:', JSON.stringify(contatoPayloadCompleto, null, 2));
 
     
+    // 3.5) Trava de idempotência do pedido (compartilhada entre execuções/instâncias)
+    lockClient = supabase;
+    if (pedido_id) {
+      pedidoLockKey = `pedido:${String(pedido_id).trim().toUpperCase()}`;
+      const { data: lk, error: lkErr } = await supabase.rpc('bling_lock_acquire', {
+        p_key: pedidoLockKey, p_ttl_seconds: 180, p_force: body?.forcar_apos_verificacao === true,
+      });
+      if (lkErr) throw new Error(`Não foi possível obter trava do pedido: ${lkErr.message}`);
+      if (!lk?.acquired) {
+        const key = pedidoLockKey; pedidoLockKey = null; // não liberar trava alheia
+        if (lk?.status === 'concluido' && lk?.result?.bling_order_id) {
+          console.log(`[IDEMPOTENCIA] ${key} já enviado: ${lk.result.bling_order_id}`);
+          return new Response(JSON.stringify({ success: true, already_exists: true, ...lk.result }),
+            { headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
+        }
+        const msg = lk?.status === 'incerto'
+          ? 'Envio anterior deste pedido ao Bling teve resultado incerto. Confira no Bling antes de reenviar.'
+          : 'Este pedido já está sendo enviado ao Bling por outro processo.';
+        return new Response(JSON.stringify({ error: msg, errorType: lk?.status === 'incerto' ? 'BLING_RESULT_UNCERTAIN' : 'BLING_IN_PROGRESS' }),
+          { status: 409, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
+      }
+    }
+
     // 4) Tentar localizar contato existente no Bling pelo CPF/CNPJ
     let contatoId: number | null = null;
     let contatoEncontrado = false;
@@ -1255,16 +1291,65 @@ serve(async (req) => {
     console.log(`[CONTATO] Buscando contato existente por CPF/CNPJ: ${documento}`);
     const searchUrl = `https://api.bling.com.br/Api/v3/contatos?numeroDocumento=${documento}`;
     
-    const searchResponse = await fetch(searchUrl, {
+    // Trava compartilhada por documento: evita dois fluxos criando o mesmo contato ao mesmo tempo.
+    contatoLockKey = `contato:${documento}`;
+    {
+      let got = false;
+      for (let i = 0; i < 20 && !got; i++) {
+        const { data: lk, error: lkErr } = await supabase.rpc('bling_lock_acquire', { p_key: contatoLockKey, p_ttl_seconds: 60 });
+        if (lkErr) { console.warn('[LOCK] falha ao obter trava de contato (seguindo sem trava):', lkErr.message); contatoLockKey = null; break; }
+        got = !!lk?.acquired;
+        if (!got) await delayContato(1000);
+      }
+      if (contatoLockKey && !got) {
+        throw new BlingRateLimitError('Outro envio está criando este contato no Bling agora. Tente novamente em instantes.');
+      }
+    }
+
+    let searchResponse = await fetch(searchUrl, {
       headers: {
         'Authorization': `Bearer ${accessToken}`,
         'Accept': 'application/json',
       },
     });
     
-    const searchResult = await searchResponse.json();
+    let searchResult = await searchResponse.json().catch(() => null);
+
+    // A busca padrão do Bling só traz contatos ATIVOS. Se não achou, procurar em todos (criterio=5),
+    // incluindo inativos — senão o POST falha com "CPF já está cadastrado".
+    if (searchResponse.ok && !(searchResult?.data?.length > 0)) {
+      console.log('[CONTATO] não achado entre ativos; buscando em todas as situações (criterio=5)');
+      searchResponse = await fetch(`${searchUrl}&criterio=5`, {
+        headers: { 'Authorization': `Bearer ${accessToken}`, 'Accept': 'application/json' },
+      });
+      searchResult = await searchResponse.json().catch(() => null);
+    }
+    // Alguns contatos têm o documento gravado formatado; tentar formato com máscara e pesquisa livre.
+    const docFmt = documento.length === 11
+      ? documento.replace(/(\d{3})(\d{3})(\d{3})(\d{2})/, '$1.$2.$3-$4')
+      : documento.replace(/(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})/, '$1.$2.$3/$4-$5');
+    for (const extra of [`numeroDocumento=${encodeURIComponent(docFmt)}&criterio=5`, `pesquisa=${documento}&criterio=5`, `pesquisa=${encodeURIComponent(docFmt)}&criterio=5`]) {
+      if (!searchResponse.ok || searchResult?.data?.length > 0) break;
+      const r = await fetch(`https://api.bling.com.br/Api/v3/contatos?${extra}`, {
+        headers: { 'Authorization': `Bearer ${accessToken}`, 'Accept': 'application/json' },
+      });
+      const j = await r.json().catch(() => null);
+      const lista: any[] = Array.isArray(j?.data) ? j.data : [];
+      const match = lista.filter((c: any) => String(c?.numeroDocumento || '').replace(/\D/g, '') === documento);
+      console.log(`[CONTATO] busca extra "${extra}" status=${r.status} total=${lista.length} match=${match.length}`);
+      if (!r.ok) { searchResponse = r; searchResult = j; break; }
+      if (match.length > 0) searchResult = { data: match };
+    }
+
+    // Falha HTTP na busca NÃO significa "contato inexistente": abortar sem criar nada.
+    if (!searchResponse.ok) {
+      if (await isRateLimitedResponse(searchResponse)) {
+        throw new BlingRateLimitError('Bling: limite de requisições atingido ao buscar contato. Nada foi criado; tente novamente.');
+      }
+      throw new Error(`Falha ao buscar contato no Bling (HTTP ${searchResponse.status}). Nada foi criado.`);
+    }
     
-    if (searchResponse.ok && searchResult.data && searchResult.data.length > 0) {
+    if (searchResult?.data && searchResult.data.length > 0) {
       // Encontrou contato existente
       const contatoExistente = searchResult.data[0];
       contatoId = contatoExistente.id;
@@ -1312,7 +1397,9 @@ serve(async (req) => {
         // Precisa atualizar se:
         // - CPF/CNPJ está vazio ou diferente
         // - Qualquer campo essencial do endereço está faltando
-        if (!docAtual || docAtual !== documento || enderecoIncompleto) {
+        const situacaoAtual = String(contatoDetalhado.situacao || 'A').toUpperCase();
+        if (situacaoAtual !== 'A') console.log(`[CONTATO] contato com situacao=${situacaoAtual}; será reativado via atualização`);
+        if (!docAtual || docAtual !== documento || enderecoIncompleto || situacaoAtual !== 'A') {
           contatoPrecisaAtualizar = true;
           console.log(
             `[CONTATO] Contato precisa atualização: docFaltando=${!docAtual || docAtual !== documento} enderecoIncompleto=${enderecoIncompleto}`,
@@ -1329,19 +1416,44 @@ serve(async (req) => {
       console.log('[CONTATO] Criando novo contato no Bling...');
       await delayContato(350);
       
-      const createResponse = await fetch('https://api.bling.com.br/Api/v3/contatos', {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${accessToken}`,
-          'Content-Type': 'application/json',
-          'Accept': 'application/json',
-        },
-        body: JSON.stringify(contatoPayloadCompleto),
-      });
+      let createResponse: Response | null = null;
+      let createNetErr: unknown = null;
+      try {
+        createResponse = await fetch('https://api.bling.com.br/Api/v3/contatos', {
+          method: 'POST',
+          headers: {
+            'Authorization': `Bearer ${accessToken}`,
+            'Content-Type': 'application/json',
+            'Accept': 'application/json',
+          },
+          body: JSON.stringify(contatoPayloadCompleto),
+        });
+      } catch (e) { createNetErr = e; }
+
+      if (createResponse && await isRateLimitedResponse(createResponse)) {
+        // 429 = Bling rejeitou antes de processar → contato NÃO criado.
+        throw new BlingRateLimitError('Bling: limite de requisições atingido ao criar contato. Nada foi criado; tente novamente.');
+      }
+
+      // Resultado incerto (rede/5xx): conferir por documento antes de qualquer nova criação.
+      if (createNetErr || (createResponse && createResponse.status >= 500)) {
+        console.warn('[CONTATO] resultado incerto na criação, reconferindo por documento...', String(createNetErr ?? createResponse?.status));
+        const recheck = await fetch(`${searchUrl}&criterio=5`, { headers: { 'Authorization': `Bearer ${accessToken}`, 'Accept': 'application/json' } });
+        const recheckJson = recheck.ok ? await recheck.json().catch(() => null) : null;
+        const achado = recheckJson?.data?.[0]?.id;
+        if (!achado) {
+          throw new BlingUncertainError('Resultado incerto ao criar contato no Bling; não foi possível confirmar. Verifique o Bling antes de reenviar.');
+        }
+        contatoId = achado;
+        contatoEncontrado = true;
+        contatoPrecisaAtualizar = true;
+      }
+
+      const createResult = contatoId ? { data: { id: contatoId } } : await createResponse!.json().catch(() => ({}));
       
-      const createResult = await createResponse.json();
-      
-      if (createResponse.ok && createResult.data?.id) {
+      if (contatoId) {
+        console.log(`[CONTATO] confirmado após reconferência id=${contatoId}`);
+      } else if (createResponse!.ok && createResult.data?.id) {
         contatoId = createResult.data.id;
         console.log(`[CONTATO] criado id=${contatoId}`);
       } else {
@@ -1353,7 +1465,7 @@ serve(async (req) => {
           console.log('[CONTATO] Tentando busca alternativa por nome...');
           await delayContato(350);
           
-          const altSearchUrl = `https://api.bling.com.br/Api/v3/contatos?pesquisa=${encodeURIComponent(nomeCompleto.substring(0, 30))}`;
+          const altSearchUrl = `https://api.bling.com.br/Api/v3/contatos?pesquisa=${encodeURIComponent(nomeCompleto.substring(0, 30))}&criterio=5`;
           const altSearchResponse = await fetch(altSearchUrl, {
             headers: {
               'Authorization': `Bearer ${accessToken}`,
@@ -1362,6 +1474,7 @@ serve(async (req) => {
           });
           
           const altSearchResult = await altSearchResponse.json();
+          console.log(`[CONTATO] busca por nome status=${altSearchResponse.status} total=${altSearchResult?.data?.length ?? 0} nomes=${JSON.stringify((altSearchResult?.data || []).slice(0,5).map((c: any) => ({ id: c.id, nome: c.nome, doc: String(c.numeroDocumento||'').replace(/\D/g,'').slice(-4), sit: c.situacao })))}`);
           if (altSearchResponse.ok && altSearchResult.data && altSearchResult.data.length > 0) {
             // Procurar match exato de nome ou documento
             const matchExato = altSearchResult.data.find((c: any) => {
@@ -1391,7 +1504,10 @@ serve(async (req) => {
           const blingMsg = fieldsMsg ? `${baseMsg} → ${fieldsMsg}` : baseMsg;
           console.error('[CONTATO] ERRO CRÍTICO Bling:', blingMsg);
           console.error('[CONTATO] Payload enviado:', JSON.stringify(contatoPayloadCompleto));
-          throw new Error(`Falha ao criar contato no Bling: ${blingMsg}`);
+          const dupHint = /já está cadastrado/i.test(blingMsg)
+            ? ' (o Bling diz que o CPF/CNPJ já existe, mas a API não o encontra em nenhuma situação — provavelmente está na lixeira/excluído; restaure ou corrija o contato no Bling e reenvie)'
+            : '';
+          throw new Error(`Falha ao criar contato no Bling: ${blingMsg}${dupHint}`);
         }
       }
     }
@@ -1421,6 +1537,10 @@ serve(async (req) => {
     
     // LOG OBRIGATÓRIO: ID final do contato
     console.log(`[CONTATO] FINAL: contatoId=${contatoId}`);
+    if (contatoLockKey) {
+      await supabase.rpc('bling_lock_release', { p_key: contatoLockKey, p_status: 'liberado' });
+      contatoLockKey = null;
+    }
     
     if (!contatoId) {
       throw new Error('Contato não foi criado/encontrado no Bling. CPF/CNPJ é obrigatório para emissão de NF.');
@@ -1438,6 +1558,8 @@ serve(async (req) => {
 
     // Helper: fetch com retry automático para 429
     async function blingFetchWithRetry(url: string, options: RequestInit, maxRetries = 3): Promise<Response> {
+      // fetch deste módulo já trata 429 (Retry-After + backoff limitado)
+      if (maxRetries > 0) return fetch(url, options);
       for (let attempt = 1; attempt <= maxRetries; attempt++) {
         const response = await fetch(url, options);
         if (response.status === 429) {
@@ -2598,6 +2720,43 @@ serve(async (req) => {
     let orderResponse: Response | undefined;
     let responseData: any = null;
 
+    // Procura no Bling um pedido já criado para este pedido_id (observações "Pedido EBD #<id>").
+    const findExistingBlingOrder = async (): Promise<{ id: number; numero: any } | null> => {
+      if (!pedido_id || !contatoId) return null;
+      const marker = `Pedido EBD #${pedido_id}`;
+      const desde = new Date(Date.now() - 45 * 86400000).toISOString().split('T')[0];
+      const listResp = await fetch(`https://api.bling.com.br/Api/v3/pedidos/vendas?idContato=${contatoId}&dataInicial=${desde}&limite=100`, {
+        headers: { 'Authorization': `Bearer ${accessToken}`, 'Accept': 'application/json' },
+      });
+      if (!listResp.ok) throw new Error(`Não foi possível conferir pedidos existentes no Bling (HTTP ${listResp.status}). Nada foi criado.`);
+      const listJson = await listResp.json().catch(() => null);
+      const lista: any[] = (Array.isArray(listJson?.data) ? listJson.data : []).sort((a: any, b: any) => Number(b.id) - Number(a.id)).slice(0, 20);
+      for (const o of lista) {
+        const d = await fetch(`https://api.bling.com.br/Api/v3/pedidos/vendas/${o.id}`, {
+          headers: { 'Authorization': `Bearer ${accessToken}`, 'Accept': 'application/json' },
+        });
+        if (!d.ok) throw new Error(`Não foi possível conferir o pedido ${o.id} no Bling (HTTP ${d.status}). Nada foi criado.`);
+        const dj = await d.json().catch(() => null);
+        const obs = String(dj?.data?.observacoes || '');
+        const idx = obs.indexOf(marker);
+        if (idx >= 0 && !/[0-9A-Za-z-]/.test(obs.charAt(idx + marker.length))) {
+          return { id: Number(o.id), numero: dj?.data?.numero ?? o.numero };
+        }
+      }
+      return null;
+    };
+
+    if (pedido_id) {
+      const existente = await findExistingBlingOrder();
+      if (existente) {
+        console.log(`[IDEMPOTENCIA] Pedido já existe no Bling: id=${existente.id} numero=${existente.numero}`);
+        const result = { bling_order_id: existente.id, bling_order_number: existente.numero };
+        if (pedidoLockKey) { await supabase.rpc('bling_lock_release', { p_key: pedidoLockKey, p_status: 'concluido', p_result: result }); pedidoLockFinal = 'concluido'; }
+        return new Response(JSON.stringify({ success: true, already_exists: true, ...result }),
+          { headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
+      }
+    }
+
     // Resolver (1x) um possível ID de transportador no Bling para frete manual.
     // Observação: o Bling tende a tratar transportador como um contato cadastrado; enviar só "nome" pode ser ignorado.
     let manualTransportadorId: number | null = null;
@@ -2670,21 +2829,38 @@ serve(async (req) => {
       // ✅ Log do payload FINAL COMPLETO que será enviado (por tentativa)
       console.log(`PAYLOAD BLING FINAL (PRE-SEND) [attempt ${attempt + 1}/3]:`, JSON.stringify(pedidoData, null, 2));
 
-      orderResponse = await fetch('https://api.bling.com.br/Api/v3/pedidos/vendas', {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${accessToken}`,
-          'Content-Type': 'application/json',
-          'Accept': 'application/json',
-        },
-        body: JSON.stringify(pedidoData),
-      });
+      let postErr: unknown = null;
+      try {
+        orderResponse = await fetch('https://api.bling.com.br/Api/v3/pedidos/vendas', {
+          method: 'POST',
+          headers: {
+            'Authorization': `Bearer ${accessToken}`,
+            'Content-Type': 'application/json',
+            'Accept': 'application/json',
+          },
+          body: JSON.stringify(pedidoData),
+        });
+      } catch (e) { postErr = e; }
 
-      responseData = await orderResponse.json();
+      // Resultado incerto (rede/5xx): NUNCA reenviar às cegas. Reconferir no Bling.
+      if (postErr || (orderResponse && orderResponse.status >= 500)) {
+        console.warn('[BLING] resultado incerto ao criar pedido:', String(postErr ?? orderResponse?.status));
+        await sleep(1500);
+        let existente = null;
+        try { existente = await findExistingBlingOrder(); } catch (e) { console.warn('[BLING] reconferência falhou:', String(e)); }
+        if (existente) {
+          orderResponse = new Response(JSON.stringify({ data: existente }), { status: 201 });
+          responseData = { data: existente };
+          break;
+        }
+        throw new BlingUncertainError('Resultado incerto ao criar pedido no Bling (sem confirmação). Reenvio automático bloqueado: confira no Bling.');
+      }
+
+      responseData = await orderResponse!.json().catch(() => ({}));
       console.log('[BLING] Response /pedidos/vendas (raw):', JSON.stringify(responseData, null, 2));
 
       // Retry em rate limit
-      if (!orderResponse.ok && responseData?.error?.type === 'TOO_MANY_REQUESTS' && attempt < 2) {
+      if (!orderResponse!.ok && responseData?.error?.type === 'TOO_MANY_REQUESTS' && attempt < 2) {
         const backoff = 800 * (attempt + 1);
         console.warn(`Bling rate limit (TOO_MANY_REQUESTS). Retry em ${backoff}ms...`);
         await sleep(backoff);
@@ -2737,6 +2913,7 @@ serve(async (req) => {
       }
 
       console.error('Erro processado:', errorMessage, errorType);
+      if (pedidoLockKey) { await supabase.rpc('bling_lock_release', { p_key: pedidoLockKey, p_status: 'falhou' }); pedidoLockKey = null; }
 
       // Retornar 400 para erros de validação (como estoque)
       return new Response(
@@ -2888,6 +3065,12 @@ serve(async (req) => {
       }
     }
 
+    if (pedidoLockKey && responseData?.data?.id) {
+      await supabase.rpc('bling_lock_release', { p_key: pedidoLockKey, p_status: 'concluido',
+        p_result: { bling_order_id: responseData.data.id, bling_order_number: responseData.data?.numero ?? null } });
+      pedidoLockFinal = 'concluido';
+    }
+
     return new Response(
       JSON.stringify({ 
         success: true, 
@@ -2901,6 +3084,19 @@ serve(async (req) => {
     console.error('Erro:', error);
 
     const errorMessage = error instanceof Error ? error.message : 'Erro desconhecido';
+    const isUncertain = error instanceof BlingUncertainError;
+    const isRate = error instanceof BlingRateLimitError;
+    try {
+      if (lockClient && contatoLockKey) await lockClient.rpc('bling_lock_release', { p_key: contatoLockKey, p_status: 'liberado' });
+      if (lockClient && pedidoLockKey && !pedidoLockFinal) {
+        await lockClient.rpc('bling_lock_release', { p_key: pedidoLockKey, p_status: isUncertain ? 'incerto' : 'falhou',
+          p_result: { erro: errorMessage.slice(0, 500) } });
+      }
+    } catch (e) { console.warn('[LOCK] falha ao liberar trava:', String(e)); }
+    if (isUncertain || isRate) {
+      return new Response(JSON.stringify({ error: errorMessage, errorType: isUncertain ? 'BLING_RESULT_UNCERTAIN' : 'BLING_RATE_LIMIT', retryable: isRate }),
+        { status: isUncertain ? 409 : 503, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
+    }
 
     // Se já identificamos um erro de estoque na checagem preventiva, devolver 400 (para o frontend tratar corretamente)
     const isInsufficientStock = errorMessage.toLowerCase().includes('estoque insuficiente');

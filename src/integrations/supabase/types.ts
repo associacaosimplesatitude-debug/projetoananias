@@ -869,6 +869,36 @@ export type Database = {
         }
         Relationships: []
       }
+      bling_operation_locks: {
+        Row: {
+          attempts: number
+          created_at: string
+          key: string
+          locked_until: string
+          result: Json | null
+          status: string
+          updated_at: string
+        }
+        Insert: {
+          attempts?: number
+          created_at?: string
+          key: string
+          locked_until: string
+          result?: Json | null
+          status?: string
+          updated_at?: string
+        }
+        Update: {
+          attempts?: number
+          created_at?: string
+          key?: string
+          locked_until?: string
+          result?: Json | null
+          status?: string
+          updated_at?: string
+        }
+        Relationships: []
+      }
       board_mandates: {
         Row: {
           church_id: string
@@ -9677,6 +9707,14 @@ export type Database = {
       adicionar_pontos_aluno: {
         Args: { p_aluno_id: string; p_motivo?: string; p_pontos: number }
         Returns: number
+      }
+      bling_lock_acquire: {
+        Args: { p_force?: boolean; p_key: string; p_ttl_seconds: number }
+        Returns: Json
+      }
+      bling_lock_release: {
+        Args: { p_key: string; p_result?: Json; p_status: string }
+        Returns: undefined
       }
       buscar_catalogo_unificado: {
         Args: { p_max?: number; p_termo: string }

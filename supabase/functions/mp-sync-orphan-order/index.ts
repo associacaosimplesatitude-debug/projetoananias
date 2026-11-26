@@ -206,6 +206,7 @@ serve(async (req) => {
           bling_order_id: blingOrderId,
           bling_created_at: new Date().toISOString(),
           updated_at: new Date().toISOString(),
+          sync_error: null,
         })
         .eq('id', pedido.id);
 
