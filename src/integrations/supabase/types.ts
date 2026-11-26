@@ -548,6 +548,42 @@ export type Database = {
           },
         ]
       }
+      beacon_clientes_consolidado: {
+        Row: {
+          cpf_cnpj: string | null
+          created_at: string
+          estado: string | null
+          id: string
+          nome: string | null
+          skus_comprados: string | null
+          telefone: string | null
+          telefone_raw: string | null
+          vendedor: string | null
+        }
+        Insert: {
+          cpf_cnpj?: string | null
+          created_at?: string
+          estado?: string | null
+          id?: string
+          nome?: string | null
+          skus_comprados?: string | null
+          telefone?: string | null
+          telefone_raw?: string | null
+          vendedor?: string | null
+        }
+        Update: {
+          cpf_cnpj?: string | null
+          created_at?: string
+          estado?: string | null
+          id?: string
+          nome?: string | null
+          skus_comprados?: string | null
+          telefone?: string | null
+          telefone_raw?: string | null
+          vendedor?: string | null
+        }
+        Relationships: []
+      }
       bills_to_pay: {
         Row: {
           amount: number
