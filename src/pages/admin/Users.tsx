@@ -20,7 +20,7 @@ const createUserSchema = z.object({
   role: z.enum(['admin', 'client', 'tesoureiro', 'secretario', 'gerente_ebd', 'financeiro', 'representante', 'autor', 'gerente_royalties', 'gerente_sorteio'], { message: 'Role inválida' }),
 });
 
-type UserRole = 'admin' | 'client' | 'tesoureiro' | 'secretario' | 'gerente_ebd' | 'financeiro' | 'representante' | 'autor' | 'gerente_royalties' | 'gerente_sorteio' | 'superadmin';
+type UserRole = 'admin' | 'client' | 'tesoureiro' | 'secretario' | 'gerente_ebd' | 'financeiro' | 'representante' | 'autor' | 'gerente_royalties' | 'gerente_sorteio' | 'superadmin' | 'transferir_clientes';
 
 interface User {
   id: string;
