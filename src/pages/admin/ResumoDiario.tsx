@@ -1,6 +1,6 @@
 import { useState, useMemo, useEffect } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { format, subDays, startOfDay, parseISO, isValid } from "date-fns";
+import { addDays, format, subDays, startOfDay, parseISO, isValid } from "date-fns";
 import { ptBR } from "date-fns/locale";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/hooks/useAuth";
@@ -52,6 +52,22 @@ import {
 
 const brl = (v: number) =>
   new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(v || 0);
+
+const fusoDoResumo = new Intl.DateTimeFormat("en-US", {
+  timeZone: "America/Sao_Paulo",
+  timeZoneName: "longOffset",
+});
+
+function inicioDiaSaoPaulo(dia: string) {
+  // The report covers recent dates. Use São Paulo's offset for each
+  // boundary rather than the time zone of the device that opened the link.
+  const partes = fusoDoResumo.formatToParts(new Date(`${dia}T12:00:00Z`));
+  const offset = partes.find((parte) => parte.type === "timeZoneName")?.value.slice(3);
+  if (!offset || !/^[+-]\d{2}:\d{2}$/.test(offset)) {
+    throw new Error("Não foi possível calcular o horário de São Paulo");
+  }
+  return `${dia}T00:00:00${offset}`;
+}
 
 const fmtNum = (v: number) => new Intl.NumberFormat("pt-BR").format(v || 0);
 
@@ -151,20 +167,43 @@ export default function ResumoDiario() {
     queryKey: ["resumo-diario-tiktok-shop", dataRef, user?.id],
     enabled: isAdmin && !!user?.id,
     gcTime: 0,
-    queryFn: async () => {
-      const { data, error } = await supabase.rpc("get_resumo_diario_tiktok_shop", { data_ref: dataRef });
-      if (error) throw error;
-      if (!data || typeof data !== "object" || Array.isArray(data)) {
-        throw new Error("Resumo do TikTok Shop indisponível");
+    queryFn: async ({ signal }) => {
+      // Reuse the established marketplace table permissions (RLS). The
+      // WhatsApp/public RPC never gets these fields. Do not request buyer data.
+      const inicio = inicioDiaSaoPaulo(dataRef);
+      const proximoDia = format(addDays(date, 1), "yyyy-MM-dd");
+      const fim = inicioDiaSaoPaulo(proximoDia);
+      let pedidos = 0;
+      let cancelados = 0;
+      let centavos = 0;
+      let depoisDe: string | undefined;
+      const tamanho = 250;
+      for (let pagina = 0; pagina < 80; pagina++) {
+        let consulta = supabase
+          .from("bling_marketplace_pedidos")
+          .select("id,status_pagamento,valor_total")
+          .eq("marketplace", "TIKTOK_SHOP")
+          .gte("order_date", inicio)
+          .lt("order_date", fim)
+          .order("id")
+          .limit(tamanho);
+        if (depoisDe) consulta = consulta.gt("id", depoisDe);
+        const { data, error } = await consulta.abortSignal(signal);
+        if (error) throw error;
+        if (!data) throw new Error("Resumo do TikTok Shop indisponível");
+        for (const pedido of data) {
+          pedidos++;
+          if (pedido.status_pagamento === "Cancelado") cancelados++;
+          else {
+            const valor = Number(pedido.valor_total ?? 0);
+            if (!Number.isFinite(valor)) throw new Error("Valor de pedido inválido");
+            centavos += Math.round(valor * 100);
+          }
+        }
+        if (data.length < tamanho) return { pedidos, cancelados, valor: centavos / 100 };
+        depoisDe = data[data.length - 1].id;
       }
-      const pedidos = Number(data.pedidos);
-      const cancelados = Number(data.cancelados);
-      const valor = Number(data.valor_pedidos);
-      if (!Number.isSafeInteger(pedidos) || !Number.isSafeInteger(cancelados)
-          || cancelados < 0 || pedidos < cancelados || !Number.isFinite(valor)) {
-        throw new Error("Resumo do TikTok Shop inválido");
-      }
-      return { pedidos, cancelados, valor };
+      throw new Error("Limite de pedidos por dia excedido");
     },
   });
 
