@@ -46,9 +46,7 @@ export default function PagamentoRevistaPublico() {
     queryFn: async () => {
       if (!licenca?.superintendente_id) return null;
       const { data } = await supabase
-        .from("ebd_clientes")
-        .select("id, nome_igreja, telefone")
-        .eq("id", licenca.superintendente_id)
+        .rpc("get_igreja_publica", { _id: licenca.superintendente_id })
         .maybeSingle();
       return data;
     },

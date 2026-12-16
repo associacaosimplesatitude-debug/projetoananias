@@ -98,7 +98,8 @@ export function EditarAlunoDialog({
       // Upload new avatar if provided
       if (avatarFile) {
         const fileExt = avatarFile.name.split(".").pop();
-        const fileName = `${aluno.id}.${fileExt}`;
+        // Nome único: só quem enviou um arquivo pode substituí-lo
+        const fileName = `${aluno.id}-${Date.now()}.${fileExt}`;
         const filePath = `avatars/${fileName}`;
 
         const { error: uploadError } = await supabase.storage

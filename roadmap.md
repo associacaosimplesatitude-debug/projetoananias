@@ -22,3 +22,5 @@
 - [x] Assistente passo a passo de nova campanha WhatsApp (wizard com preview ao vivo)
 - [x] Mover o histórico de mensagens para dentro da aba Campanhas como seção retrátil
 - [ ] Chamado #0252: permissão exclusiva e tela segura para Vinicius transferir clientes entre vendedores
+
+- [ ] Segurança: depois de publicar a versão que usa `get_proposta_publica` / `confirmar_proposta_publica` / `get_campaign_link_by_token` / `get_igreja_publica`, remover as regras temporárias recriadas em `0004_temp_keep_public_token_policies_until_publish.sql` ("Leitura pública via token", "Atualização pública para confirmação", `anon_select_ebd_clientes_public`, "Public can read campaign_links by token") e marcar os 3 itens de segurança como corrigidos. Aguarda: publicação pelo usuário.
