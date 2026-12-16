@@ -17,7 +17,6 @@ import {
   TrendingUp,
   Users,
   Church,
-  Package,
   Store,
   Briefcase,
   Building2,
@@ -193,6 +192,7 @@ export function SalesChannelCards({
         amazon: { valor: number; qtd: number };
         shopee: { valor: number; qtd: number };
         mercado_livre: { valor: number; qtd: number };
+        tiktok_shop?: { valor: number; qtd: number };
         advecs: { valor: number; qtd: number };
         atacado: { valor: number; qtd: number };
         propostas_advecs: { valor: number; qtd: number };
@@ -251,6 +251,7 @@ export function SalesChannelCards({
         amazon: { valor: 0, qtd: 0 },
         shopee: { valor: 0, qtd: 0 },
         mercadoLivre: { valor: 0, qtd: 0 },
+        tiktokShop: { valor: 0, qtd: 0 },
         advecs: { valor: 0, qtd: 0 },
         revendedores: { valor: 0, qtd: 0 },
         atacado: { valor: 0, qtd: 0 },
@@ -276,6 +277,10 @@ export function SalesChannelCards({
       mercadoLivre: { 
         valor: Number(channelTotals.mercado_livre?.valor) || 0, 
         qtd: channelTotals.mercado_livre?.qtd || 0 
+      },
+      tiktokShop: {
+        valor: Number(channelTotals.tiktok_shop?.valor) || 0,
+        qtd: channelTotals.tiktok_shop?.qtd || 0,
       },
       advecs: { 
         valor: advecsValor, 
@@ -315,6 +320,7 @@ export function SalesChannelCards({
       marketplaceData.amazon.valor + 
       marketplaceData.shopee.valor + 
       marketplaceData.mercadoLivre.valor + 
+      marketplaceData.tiktokShop.valor +
       marketplaceData.advecs.valor + 
       marketplaceData.revendedores.valor + 
       marketplaceData.atacado.valor + 
@@ -331,6 +337,7 @@ export function SalesChannelCards({
       marketplaceData.amazon.qtd + 
       marketplaceData.shopee.qtd + 
       marketplaceData.mercadoLivre.qtd + 
+      marketplaceData.tiktokShop.qtd +
       marketplaceData.advecs.qtd + 
       marketplaceData.revendedores.qtd + 
       marketplaceData.atacado.qtd + 
@@ -466,13 +473,13 @@ export function SalesChannelCards({
 
 
           <StandardCard
-            icon={<Package className="h-4 w-4 text-orange-600" />}
-            title="Amazon"
-            value={formatCurrency(marketplaceData.amazon.valor)}
-            periodLabel={`${marketplaceData.amazon.qtd} pedidos`}
-            colorClass="text-orange-700 dark:text-orange-300"
-            borderColorClass="border-orange-200 dark:border-orange-800"
-            bgClass="bg-gradient-to-br from-orange-50 to-orange-100 dark:from-orange-950 dark:to-orange-900"
+            icon={<ShoppingCart className="h-4 w-4 text-slate-700 dark:text-slate-300" />}
+            title="TikTok Shop"
+            value={formatCurrency(marketplaceData.tiktokShop.valor)}
+            periodLabel={`${marketplaceData.tiktokShop.qtd} pedidos`}
+            colorClass="text-slate-700 dark:text-slate-300"
+            borderColorClass="border-slate-200 dark:border-slate-800"
+            bgClass="bg-gradient-to-br from-slate-50 to-slate-100 dark:from-slate-950 dark:to-slate-900"
           />
 
           <StandardCard

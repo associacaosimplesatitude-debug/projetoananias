@@ -1,6 +1,8 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
+import { isTikTokShop, tiktokOrderDate } from "./tiktok-shop.mjs";
+
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
@@ -113,6 +115,8 @@ function detectMarketplace(order: any, lojaIdMapping: Map<number, string>): stri
   const observacoesInternas = (order.observacoesInternas || '').toLowerCase();
   const vendedorDescricao = (order.vendedor?.descricao || '').toLowerCase();
   const vendedorNome = (order.vendedor?.nome || '').toLowerCase();
+
+  if (isTikTokShop(order.loja, Deno.env.get("BLING_TIKTOK_SHOP_STORE_ID"))) return "TIKTOK_SHOP";
 
   // Check by loja ID first (most reliable)
   if (lojaId && lojaIdMapping.has(lojaId)) {
@@ -391,7 +395,9 @@ serve(async (req) => {
       
       const desc = info.descricao.toLowerCase();
       
-      if (desc.includes('shopee')) {
+      if (isTikTokShop({ id: lojaId, descricao: info.descricao }, Deno.env.get("BLING_TIKTOK_SHOP_STORE_ID"))) {
+        lojaIdMapping.set(lojaId, "TIKTOK_SHOP");
+      } else if (desc.includes('shopee')) {
         lojaIdMapping.set(lojaId, 'SHOPEE');
         console.log(`  -> Loja ${lojaId} mapeada automaticamente para SHOPEE`);
       } else if (desc.includes('amazon') || desc.includes('amzn')) {
@@ -477,16 +483,18 @@ serve(async (req) => {
         bling_order_id: order.id,
         marketplace: finalMarketplace,
         order_number: order.numero || String(order.id),
-        order_date: order.data ? new Date(order.data).toISOString() : null,
-        customer_name: order.contato?.nome || null,
-        customer_email: order.contato?.email || null,
-        customer_document: order.contato?.numeroDocumento || null,
+        order_date: finalMarketplace === "TIKTOK_SHOP"
+          ? tiktokOrderDate(order.data)
+          : order.data ? new Date(order.data).toISOString() : null,
+        customer_name: finalMarketplace === "TIKTOK_SHOP" ? null : (order.contato?.nome || null),
+        customer_email: finalMarketplace === "TIKTOK_SHOP" ? null : (order.contato?.email || null),
+        customer_document: finalMarketplace === "TIKTOK_SHOP" ? null : (order.contato?.numeroDocumento || null),
         valor_total: Number(order.total || order.totalProdutos || 0),
         valor_frete: Number(order.transporte?.frete || 0),
         status_pagamento: mapBlingStatusToLocal(order.situacao),
         status_logistico: order.transporte?.etiqueta?.situacao || null,
-        codigo_rastreio: order.transporte?.codigoRastreamento || null,
-        url_rastreio: order.transporte?.urlRastreamento || null,
+        codigo_rastreio: finalMarketplace === "TIKTOK_SHOP" ? null : (order.transporte?.codigoRastreamento || null),
+        url_rastreio: finalMarketplace === "TIKTOK_SHOP" ? null : (order.transporte?.urlRastreamento || null),
         updated_at: nowIso,
       };
     });
