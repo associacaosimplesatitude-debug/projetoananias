@@ -1,6 +1,6 @@
 import { useState, useMemo, useEffect } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { format, subDays, startOfDay, parseISO, isValid } from "date-fns";
+import { addDays, format, subDays, startOfDay, parseISO, isValid } from "date-fns";
 import { ptBR } from "date-fns/locale";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/hooks/useAuth";
@@ -52,6 +52,22 @@ import {
 
 const brl = (v: number) =>
   new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(v || 0);
+
+const fusoDoResumo = new Intl.DateTimeFormat("en-US", {
+  timeZone: "America/Sao_Paulo",
+  timeZoneName: "longOffset",
+});
+
+function inicioDiaSaoPaulo(dia: string) {
+  // The report covers recent dates. Use São Paulo's offset for each
+  // boundary rather than the time zone of the device that opened the link.
+  const partes = fusoDoResumo.formatToParts(new Date(`${dia}T12:00:00Z`));
+  const offset = partes.find((parte) => parte.type === "timeZoneName")?.value.slice(3);
+  if (!offset || !/^[+-]\d{2}:\d{2}$/.test(offset)) {
+    throw new Error("Não foi possível calcular o horário de São Paulo");
+  }
+  return `${dia}T00:00:00${offset}`;
+}
 
 const fmtNum = (v: number) => new Intl.NumberFormat("pt-BR").format(v || 0);
 
@@ -146,6 +162,50 @@ export default function ResumoDiario() {
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [canalDrillDown, setCanalDrillDown] = useState<{ key: CanalKey; label: string } | null>(null);
   const queryClient = useQueryClient();
+
+  const { data: tiktok, isLoading: isTikTokLoading, isError: isTikTokError } = useQuery({
+    queryKey: ["resumo-diario-tiktok-shop", dataRef, user?.id],
+    enabled: isAdmin && !!user?.id,
+    gcTime: 0,
+    queryFn: async ({ signal }) => {
+      // Reuse the established marketplace table permissions (RLS). The
+      // WhatsApp/public RPC never gets these fields. Do not request buyer data.
+      const inicio = inicioDiaSaoPaulo(dataRef);
+      const proximoDia = format(addDays(date, 1), "yyyy-MM-dd");
+      const fim = inicioDiaSaoPaulo(proximoDia);
+      let pedidos = 0;
+      let cancelados = 0;
+      let centavos = 0;
+      let depoisDe: string | undefined;
+      const tamanho = 250;
+      for (let pagina = 0; pagina < 80; pagina++) {
+        let consulta = supabase
+          .from("bling_marketplace_pedidos")
+          .select("id,status_pagamento,valor_total")
+          .eq("marketplace", "TIKTOK_SHOP")
+          .gte("order_date", inicio)
+          .lt("order_date", fim)
+          .order("id")
+          .limit(tamanho);
+        if (depoisDe) consulta = consulta.gt("id", depoisDe);
+        const { data, error } = await consulta.abortSignal(signal);
+        if (error) throw error;
+        if (!data) throw new Error("Resumo do TikTok Shop indisponível");
+        for (const pedido of data) {
+          pedidos++;
+          if (pedido.status_pagamento === "Cancelado") cancelados++;
+          else {
+            const valor = Number(pedido.valor_total ?? 0);
+            if (!Number.isFinite(valor)) throw new Error("Valor de pedido inválido");
+            centavos += Math.round(valor * 100);
+          }
+        }
+        if (data.length < tamanho) return { pedidos, cancelados, valor: centavos / 100 };
+        depoisDe = data[data.length - 1].id;
+      }
+      throw new Error("Limite de pedidos por dia excedido");
+    },
+  });
 
   const { data: drillDownPedidos, isLoading: isDrillLoading } = useQuery({
     queryKey: ["resumo-canal-pedidos", dataRef, canalDrillDown?.key],
@@ -386,6 +446,36 @@ export default function ResumoDiario() {
         <Card>
           <CardContent className="py-8 text-center text-sm text-destructive">
             Não foi possível carregar o resumo. Tente novamente.
+          </CardContent>
+        </Card>
+      )}
+
+      {isAdmin && user?.id && (
+        <Card aria-labelledby="resumo-tiktok-shop">
+          <CardHeader className="pb-2">
+            <CardTitle id="resumo-tiktok-shop" className="text-base">TikTok Shop</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-2">
+            {isTikTokLoading ? (
+              <span role="status" className="text-sm text-muted-foreground">Carregando pedidos do TikTok Shop…</span>
+            ) : isTikTokError || !tiktok ? (
+              <p className="text-sm text-muted-foreground">Não foi possível carregar os pedidos do TikTok Shop.</p>
+            ) : (
+              <>
+                <p className="text-lg font-semibold">
+                  {fmtNum(tiktok.pedidos)} {tiktok.pedidos === 1 ? "pedido importado" : "pedidos importados"}
+                </p>
+                <p className="text-sm">Valor dos pedidos não cancelados: {brl(tiktok.valor)}</p>
+                {tiktok.cancelados > 0 && (
+                  <p className="text-sm text-muted-foreground">
+                    {fmtNum(tiktok.cancelados)} {tiktok.cancelados === 1 ? "pedido cancelado" : "pedidos cancelados"}
+                  </p>
+                )}
+                <p className="text-xs text-muted-foreground">
+                  Aguardando conferência dos pagamentos. Este valor não entra no faturamento do dia.
+                </p>
+              </>
+            )}
           </CardContent>
         </Card>
       )}
