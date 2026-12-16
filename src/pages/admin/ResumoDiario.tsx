@@ -147,6 +147,27 @@ export default function ResumoDiario() {
   const [canalDrillDown, setCanalDrillDown] = useState<{ key: CanalKey; label: string } | null>(null);
   const queryClient = useQueryClient();
 
+  const { data: tiktok, isLoading: isTikTokLoading, isError: isTikTokError } = useQuery({
+    queryKey: ["resumo-diario-tiktok-shop", dataRef, user?.id],
+    enabled: isAdmin && !!user?.id,
+    gcTime: 0,
+    queryFn: async () => {
+      const { data, error } = await supabase.rpc("get_resumo_diario_tiktok_shop", { data_ref: dataRef });
+      if (error) throw error;
+      if (!data || typeof data !== "object" || Array.isArray(data)) {
+        throw new Error("Resumo do TikTok Shop indisponível");
+      }
+      const pedidos = Number(data.pedidos);
+      const cancelados = Number(data.cancelados);
+      const valor = Number(data.valor_pedidos);
+      if (!Number.isSafeInteger(pedidos) || !Number.isSafeInteger(cancelados)
+          || cancelados < 0 || pedidos < cancelados || !Number.isFinite(valor)) {
+        throw new Error("Resumo do TikTok Shop inválido");
+      }
+      return { pedidos, cancelados, valor };
+    },
+  });
+
   const { data: drillDownPedidos, isLoading: isDrillLoading } = useQuery({
     queryKey: ["resumo-canal-pedidos", dataRef, canalDrillDown?.key],
     enabled: !!canalDrillDown && isAdmin,
@@ -386,6 +407,36 @@ export default function ResumoDiario() {
         <Card>
           <CardContent className="py-8 text-center text-sm text-destructive">
             Não foi possível carregar o resumo. Tente novamente.
+          </CardContent>
+        </Card>
+      )}
+
+      {isAdmin && user?.id && (
+        <Card aria-labelledby="resumo-tiktok-shop">
+          <CardHeader className="pb-2">
+            <CardTitle id="resumo-tiktok-shop" className="text-base">TikTok Shop</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-2">
+            {isTikTokLoading ? (
+              <span role="status" className="text-sm text-muted-foreground">Carregando pedidos do TikTok Shop…</span>
+            ) : isTikTokError || !tiktok ? (
+              <p className="text-sm text-muted-foreground">Não foi possível carregar os pedidos do TikTok Shop.</p>
+            ) : (
+              <>
+                <p className="text-lg font-semibold">
+                  {fmtNum(tiktok.pedidos)} {tiktok.pedidos === 1 ? "pedido importado" : "pedidos importados"}
+                </p>
+                <p className="text-sm">Valor dos pedidos não cancelados: {brl(tiktok.valor)}</p>
+                {tiktok.cancelados > 0 && (
+                  <p className="text-sm text-muted-foreground">
+                    {fmtNum(tiktok.cancelados)} {tiktok.cancelados === 1 ? "pedido cancelado" : "pedidos cancelados"}
+                  </p>
+                )}
+                <p className="text-xs text-muted-foreground">
+                  Aguardando conferência dos pagamentos. Este valor não entra no faturamento do dia.
+                </p>
+              </>
+            )}
           </CardContent>
         </Card>
       )}

@@ -10021,6 +10021,7 @@ export type Database = {
         Returns: Json
       }
       get_resumo_diario_publico: { Args: { data_ref: string }; Returns: Json }
+      get_resumo_diario_tiktok_shop: { Args: { data_ref: string }; Returns: Json }
       get_retencao_dashboard: {
         Args: { p_vendedor_id?: string }
         Returns: Json
