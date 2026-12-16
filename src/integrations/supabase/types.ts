@@ -9930,6 +9930,10 @@ export type Database = {
         Args: { p_cliente_id?: string; p_telefone: string }
         Returns: Json
       }
+      confirmar_proposta_publica: {
+        Args: { _dados: Json; _token: string }
+        Returns: Json
+      }
       contexto_inicial_cliente: { Args: { p_telefone: string }; Returns: Json }
       current_vendedor_id: { Args: Record<PropertyKey, never>; Returns: string }
       devolver_conversa_para_agente: {
@@ -9956,6 +9960,7 @@ export type Database = {
       execute_readonly_query: { Args: { sql_query: string }; Returns: Json }
       get_auth_email: { Args: Record<PropertyKey, never>; Returns: string }
       get_autor_id_by_user: { Args: { _user_id: string }; Returns: string }
+      get_campaign_link_by_token: { Args: { _token: string }; Returns: Json }
       get_cliente_by_documento: { Args: { _documento: string }; Returns: Json }
       get_co_professor_ids: { Args: { p_user_id: string }; Returns: string[] }
       get_dashboard_user_context: {
@@ -9969,6 +9974,15 @@ export type Database = {
       get_funil_stage_list: {
         Args: { p_limit?: number; p_stage?: string; p_vendedor_id?: string }
         Returns: Json
+      }
+      get_igreja_publica: {
+        Args: { _id: string }
+        Returns: {
+          id: string
+          nome_igreja: string
+          status_ativacao_ebd: boolean
+          telefone: string
+        }[]
       }
       get_licenca_by_codigo: {
         Args: { _codigo: string }
@@ -10011,6 +10025,7 @@ export type Database = {
         Args: { p_vendedor_id?: string }
         Returns: Json
       }
+      get_proposta_publica: { Args: { _token: string }; Returns: Json }
       get_publicos_revistas_por_mes: {
         Args: Record<PropertyKey, never>
         Returns: Json
@@ -10074,6 +10089,7 @@ export type Database = {
         Returns: number
       }
       is_admin_geral: { Args: { _user_id: string }; Returns: boolean }
+      is_ebd_member: { Args: { _user_id: string }; Returns: boolean }
       is_ebd_superintendent: {
         Args: { _church_id: string; _user_id: string }
         Returns: boolean
@@ -10084,7 +10100,9 @@ export type Database = {
         Returns: boolean
       }
       is_financeiro_or_admin: { Args: { _user_id: string }; Returns: boolean }
+      is_marketing_staff: { Args: { _user_id: string }; Returns: boolean }
       is_royalties_autor: { Args: { _user_id: string }; Returns: boolean }
+      is_sorteio_staff: { Args: { _user_id: string }; Returns: boolean }
       is_vendedor: { Args: { _user_email: string }; Returns: boolean }
       listar_vendedores_transferencia: {
         Args: Record<PropertyKey, never>

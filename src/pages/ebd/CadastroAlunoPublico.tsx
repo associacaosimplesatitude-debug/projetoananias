@@ -34,12 +34,10 @@ export default function CadastroAlunoPublico() {
     queryKey: ["igreja-publica", churchId],
     queryFn: async () => {
       const { data, error } = await supabase
-        .from("ebd_clientes")
-        .select("id, nome_igreja, status_ativacao_ebd")
-        .eq("id", churchId)
-        .single();
-      
+        .rpc("get_igreja_publica", { _id: churchId! })
+        .maybeSingle();
       if (error) throw error;
+      if (!data) throw new Error("Igreja não encontrada");
       return data;
     },
     enabled: !!churchId,

@@ -124,19 +124,12 @@ export default function PropostaDigital() {
     queryFn: async () => {
       // Buscar proposta com join no cliente para pegar email/telefone
       // vendedor_email agora vem direto da proposta (sem join com vendedores)
-      const { data, error } = await supabase
-        .from("vendedor_propostas")
-        .select(`
-          *,
-          ebd_clientes:cliente_id (
-            email_superintendente,
-            telefone
-          )
-        `)
-        .eq("token", token!)
-        .single();
+      // Leitura restrita ao token do link (a tabela não é mais legível publicamente)
+      const { data: row, error } = await supabase.rpc("get_proposta_publica", { _token: token! });
 
       if (error) throw error;
+      if (!row) throw new Error("Proposta não encontrada");
+      const data = row as any;
       
       // Parse itens from JSON if necessary
       const clienteData = data.ebd_clientes as { email_superintendente: string | null; telefone: string | null } | null;
@@ -452,11 +445,8 @@ export default function PropostaDigital() {
     mutationFn: async () => {
       // ===== TRAVA DE SEGURANÇA: SELECT FRESCO ANTES DE QUALQUER COISA =====
       // Isso garante que não dependemos do estado React (pode estar desatualizado)
-      const { data: propostaFresca, error: selectError } = await supabase
-        .from("vendedor_propostas")
-        .select("vendedor_email, pode_faturar, status")
-        .eq("token", token!)
-        .single();
+      const { data: propostaFrescaRow, error: selectError } = await supabase.rpc("get_proposta_publica", { _token: token! });
+      const propostaFresca = propostaFrescaRow as { vendedor_email: string | null; pode_faturar: boolean | null; status: string } | null;
       
       if (selectError || !propostaFresca) {
         throw new Error("Erro ao carregar proposta. Tente novamente.");
@@ -482,17 +472,17 @@ export default function PropostaDigital() {
         const selectedShipping = shippingOptions.find(opt => opt.type === selectedFrete);
         const isFreteManualVendedorTeste = proposta?.frete_tipo === 'manual' || proposta?.metodo_frete === 'manual';
         
-        await supabase
-          .from("vendedor_propostas")
-          .update({
+        await supabase.rpc("confirmar_proposta_publica", {
+          _token: token!,
+          _dados: {
             status: "AGUARDANDO_PAGAMENTO",
             confirmado_em: new Date().toISOString(),
             payment_link: null, // Garantir que não tem link Shopify
             // Salvar método de frete escolhido
             metodo_frete: isFreteManualVendedorTeste ? 'manual' : (selectedFrete || null),
             valor_frete: isFreteManualVendedorTeste ? proposta!.valor_frete : (selectedShipping?.cost || 0),
-          })
-          .eq("token", token!);
+          },
+        });
         
         // Redirecionar para checkout Mercado Pago com token da proposta
         window.location.assign(`/ebd/checkout-shopify-mp?proposta=${token}`);
@@ -560,12 +550,10 @@ export default function PropostaDigital() {
         }
       }
 
-      const { data, error } = await supabase
-        .from("vendedor_propostas")
-        .update(updateData)
-        .eq("token", token!)
-        .select()
-        .single();
+      const { data, error } = await supabase.rpc("confirmar_proposta_publica", {
+        _token: token!,
+        _dados: updateData,
+      });
 
       if (error) throw error;
       
@@ -580,18 +568,19 @@ export default function PropostaDigital() {
         const metodoFreteUsado = isFreteManual ? 'manual' : (selectedFrete || 'free');
 
         // Atualizar proposta com frete selecionado antes de ir para checkout
-        await supabase
-          .from("vendedor_propostas")
-          .update({
+        const { error: pagamentoError } = await supabase.rpc("confirmar_proposta_publica", {
+          _token: token!,
+          _dados: {
             status: "AGUARDANDO_PAGAMENTO",
             confirmado_em: new Date().toISOString(),
             metodo_frete: metodoFreteUsado,
             valor_frete: valorFreteUsado,
             valor_total: valorComDescontoFinal + valorFreteUsado,
-            itens: JSON.stringify(itensFinais),
+            itens: itensFinais as any,
             valor_produtos: valorProdutosFinal,
-          })
-          .eq("token", token!);
+          },
+        });
+        if (pagamentoError) throw pagamentoError;
 
         // Redirecionar para checkout Mercado Pago com token da proposta
         window.location.assign(`/ebd/checkout-shopify-mp?proposta=${token}`);

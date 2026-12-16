@@ -75,11 +75,8 @@ const OfertaPersonalizada = () => {
     if (!token) { setNotFound(true); setLoading(false); return; }
 
     const fetchLink = async () => {
-      const { data, error } = await supabase
-        .from('campaign_links')
-        .select('*')
-        .eq('token', token)
-        .single();
+      // Leitura restrita ao token do link; o primeiro acesso é registrado no servidor
+      const { data, error } = await supabase.rpc('get_campaign_link_by_token', { _token: token });
 
       if (error || !data) {
         setNotFound(true);
@@ -93,13 +90,6 @@ const OfertaPersonalizada = () => {
       // Track page view
       trackEvent(token, 'page_viewed');
 
-      // Mark first access
-      if (!data.first_accessed_at) {
-        await supabase
-          .from('campaign_links')
-          .update({ first_accessed_at: new Date().toISOString() })
-          .eq('token', token);
-      }
     };
 
     fetchLink();

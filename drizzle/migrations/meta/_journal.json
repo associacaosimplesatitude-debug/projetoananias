@@ -22,6 +22,20 @@
       "when": 1795710392380,
       "tag": "0002_permissao_transferencia_clientes",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1797426898337,
+      "tag": "0003_security_fix_rls_storage_policies",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797426936954,
+      "tag": "0004_temp_keep_public_token_policies_until_publish",
+      "breakpoints": true
     }
   ]
 }
